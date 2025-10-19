@@ -6,35 +6,75 @@ You can deploy it to your own Cloudflare account, and after you create your own 
 
 You can use this as a reference example for how to integrate other OAuth providers with an MCP server deployed to Cloudflare, using the [`workers-oauth-provider` library](https://github.com/cloudflare/workers-oauth-provider).
 
-The MCP server (powered by [Cloudflare Workers](https://developers.cloudflare.com/workers/)): 
+The MCP server (powered by [Cloudflare Workers](https://developers.cloudflare.com/workers/)):
 
 * Acts as OAuth _Server_ to your MCP clients
 * Acts as OAuth _Client_ to your _real_ OAuth server (in this case, Google)
+
+## Credits
+
+This repository was created from the [Cloudflare AI remote MCP Google OAuth demo](https://github.com/cloudflare/ai/tree/main/demos/remote-mcp-google-auth) template using:
+
+```bash
+npm create cloudflare@latest -- cloudflare-mcp-google-auth --template=cloudflare/ai/demos/remote-mcp-google-oauth
+```
+
+All credit goes to the original authors at Cloudflare.
 
 ## Getting Started
 
 Clone the repo & install dependencies: `npm install`
 
 ### For Production
-Create a new [Google Cloud OAuth App](https://cloud.google.com/iam/docs/workforce-manage-oauth-app): 
+Create a new [Google Cloud OAuth App](https://cloud.google.com/iam/docs/workforce-manage-oauth-app):
 - For the Homepage URL, specify `https://mcp-google-oauth.<your-subdomain>.workers.dev`
 - For the Authorization callback URL, specify `https://mcp-google-oauth.<your-subdomain>.workers.dev/callback`
-- Note your Client ID and generate a Client secret. 
-- Set secrets via Wrangler
+- Note your Client ID and generate a Client secret.
+
+#### Set up a KV namespace and store secrets
+This project uses **KV service binding** instead of environment variables. This approach allows you to store secrets in one place (a KV namespace) and reuse them across multiple MCP workers by binding them to the same KV namespace. This is especially useful when you have multiple MCP servers that need to share the same OAuth credentials.
+
+1. Create a KV namespace with any name (if you don't already have one):
 ```bash
-wrangler secret put GOOGLE_CLIENT_ID
-wrangler secret put GOOGLE_CLIENT_SECRET
-wrangler secret put COOKIE_ENCRYPTION_KEY # add any random string here e.g. openssl rand -hex 32
-wrangler secret put HOSTED_DOMAIN # optional: use this when restrict google account domain
+wrangler kv namespace create "MY_KV_STORE"
 ```
-#### Set up a KV namespace
-- Create the KV namespace: 
-`wrangler kv:namespace create "OAUTH_KV"`
-- Update the Wrangler file with the KV ID
+
+2. In your Cloudflare Worker settings (dashboard), bind this KV namespace with the binding name `OAUTH_KV`.
+
+3. Update `wrangler.jsonc` and replace `<Add-KV-ID>` with the actual KV namespace ID from step 1
+
+4. Store your OAuth credentials in the KV namespace:
+
+**For local development** (stores in `.wrangler/state/v3/kv`):
+```bash
+wrangler kv key put --local "GOOGLE_CLIENT_ID" "<Your Google Client ID>" --binding="OAUTH_KV"
+wrangler kv key put --local "GOOGLE_CLIENT_SECRET" "<Your Google Client Secret>" --binding="OAUTH_KV"
+wrangler kv key put --local "COOKIE_ENCRYPTION_KEY" "<Random string, e.g. from openssl rand -hex 32>" --binding="OAUTH_KV"
+# Optional: use this to restrict Google account domain
+# wrangler kv key put --local "HOSTED_DOMAIN" "<your-domain.com>" --binding="OAUTH_KV"
+```
+
+**For remote deployment**:
+```bash
+wrangler kv key put "GOOGLE_CLIENT_ID" "<Your Google Client ID>" --binding="OAUTH_KV"
+wrangler kv key put "GOOGLE_CLIENT_SECRET" "<Your Google Client Secret>" --binding="OAUTH_KV"
+wrangler kv key put "COOKIE_ENCRYPTION_KEY" "<Random string, e.g. from openssl rand -hex 32>" --binding="OAUTH_KV"
+# Optional: use this to restrict Google account domain
+# wrangler kv key put "HOSTED_DOMAIN" "<your-domain.com>" --binding="OAUTH_KV"
+```
 
 #### Deploy & Test
-Deploy the MCP server to make it available on your workers.dev domain 
-` wrangler deploy`
+Deploy the MCP server to make it available on your workers.dev domain:
+```bash
+wrangler deploy
+```
+
+**Verify KV Configuration:**
+You can verify that your KV secrets are properly configured by visiting:
+```
+https://mcp-google-oauth.<your-subdomain>.workers.dev/test-config
+```
+This endpoint will confirm whether your Google OAuth credentials and cookie encryption key are properly stored in KV.
 
 Test the remote server using [Inspector](https://modelcontextprotocol.io/docs/tools/inspector): 
 
@@ -49,7 +89,13 @@ You now have a remote MCP server deployed!
 
 ### Access Control
 
-This MCP server uses Google Cloud OAuth for authentication. All authenticated Google users can access basic tools like "add". When you restrict users with hosted domain, set `HOSTED_DOMAIN` env.
+This MCP server uses Google Cloud OAuth for authentication. All authenticated Google users can access basic tools like "add". To restrict users to a specific hosted domain, store the domain in KV:
+```bash
+# For remote
+wrangler kv key put "HOSTED_DOMAIN" "<your-domain.com>" --binding="OAUTH_KV"
+# For local
+wrangler kv key put --local "HOSTED_DOMAIN" "<your-domain.com>" --binding="OAUTH_KV"
+```
 
 ### Access the remote MCP server from Claude Desktop
 
@@ -74,19 +120,24 @@ Replace the content with the following configuration. Once you restart Claude De
 Once the Tools (under 🔨) show up in the interface, you can ask Claude to use them. For example: "Could you use the math tool to add 23 and 19?". Claude should invoke the tool and show the result generated by the MCP server.
 
 ### For Local Development
-If you'd like to iterate and test your MCP server, you can do so in local development. This will require you to create another OAuth App on Google Cloud: 
+If you'd like to iterate and test your MCP server, you can do so in local development. This will require you to create another OAuth App on Google Cloud:
 - For the Homepage URL, specify `http://localhost:8788`
 - For the Authorization callback URL, specify `http://localhost:8788/callback`
-- Note your Client ID and generate a Client secret. 
-- Create a `.dev.vars` file in your project root with: 
-```
-GOOGLE_CLIENT_ID=your_development_google_cloud_oauth_client_id
-GOOGLE_CLIENT_SECRET=your_development_google_cloud_oauth_client_secret
-```
+- Note your Client ID and generate a Client secret.
+
+Store your local development credentials using the commands in step 4 of the Production section above, using the `--local` flag (see "For local development" subsection).
 
 #### Develop & Test
-Run the server locally to make it available at `http://localhost:8788`
-`wrangler dev`
+Run the server locally to make it available at `http://localhost:8788`:
+```bash
+wrangler dev
+```
+
+**Verify Local KV Configuration:**
+You can verify that your local KV secrets are properly configured by visiting:
+```
+http://localhost:8788/test-config
+```
 
 To test the local server, enter `http://localhost:8788/mcp` into Inspector and hit connect. Once you follow the prompts, you'll be able to "List Tools". 
 
